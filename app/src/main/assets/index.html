@@ -1,775 +1,12 @@
 <!DOCTYPE html>
-<html lang="zh-Hant"><head><script data-bard-client-injected="true">
-  document.addEventListener('input', (event) => {
-    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
-      const clonedDoc = document.cloneNode(true);
-      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
-      injectedScripts.forEach(el => el.remove());
-      window.parent.postMessage({
-        type: 'inlineEdit',
-        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
-      }, '*');
-    }
-  });
-</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const SCROLL_KEYS = new Set([
-    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
-  ]);
-  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
-
-  function isTextEntryTarget(target) {
-    if (!target) return false;
-    const tagName = target.tagName;
-    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
-        tagName === 'SELECT' || target.isContentEditable === true;
-  }
-
-  // An element absorbs the key only if it both overflows on the axis being
-  // scrolled and is configured to scroll on that axis. The cheap dimension
-  // test runs first because getComputedStyle forces a style recalc, and this
-  // runs on every keypress. Each axis is read from its own longhand: the
-  // 'overflow' shorthand serializes as two values when the axes differ, which
-  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
-  function canScroll(node, horizontal) {
-    const overflows = horizontal ? node.scrollWidth > node.clientWidth
-                                 : node.scrollHeight > node.clientHeight;
-    if (!overflows) return false;
-    const style = window.getComputedStyle(node);
-    const overflow = horizontal ? style.overflowX : style.overflowY;
-    return overflow === 'auto' || overflow === 'scroll';
-  }
-
-  // Walks up from the event target so nested scrollers keep their behavior.
-  // <body> is included because pages that pin the root height make it the
-  // scroll container.
-  function hasScrollableAncestor(target, horizontal) {
-    let node = target;
-    while (node && node !== document.documentElement) {
-      if (canScroll(node, horizontal)) return true;
-      node = node.parentElement;
-    }
-    return false;
-  }
-
-  function rootCanScroll(horizontal) {
-    const scroller = document.scrollingElement || document.documentElement;
-    if (!scroller) return false;
-    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
-    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
-                      : scroller.scrollHeight > window.innerHeight + 1;
-  }
-
-  window.addEventListener('keydown', function(event) {
-    if (!SCROLL_KEYS.has(event.key)) return;
-    if (event.defaultPrevented) return;
-    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
-    // reserved for shortcuts, so none of them are scroll intent.
-    if (event.altKey || event.metaKey || event.ctrlKey) return;
-
-    const target = event.target;
-    if (isTextEntryTarget(target)) return;
-
-    // Anything that can still absorb the scroll gets to keep it.
-    const horizontal = HORIZONTAL_KEYS.has(event.key);
-    if (rootCanScroll(horizontal)) return;
-    if (hasScrollableAncestor(target, horizontal)) return;
-
-    event.preventDefault();
-  }, {capture: true, passive: false});
-})();</script><script data-bard-client-injected="true">
-let realOriginalGetUserMedia = null;
-if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-}
-
-(function() {
-  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
-    try {
-      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
-        get: function() {
-          return undefined; // Or throw an error
-        },
-        configurable: false
-      });
-    } catch (error) {
-      console.error("Error defining prototype getter:", error);
-    }
-  }
-})();
-
-(function() {
-  const pendingMediaResolvers = {};
-  let nextMediaPromiseId = 0;
-
-  function requestMediaPermissions(constraints) {
-    const mediaPromiseId = nextMediaPromiseId++;
-    const promise = new Promise((resolve, reject) => {
-      pendingMediaResolvers[mediaPromiseId] = (granted) => {
-        delete pendingMediaResolvers[mediaPromiseId];
-        resolve(granted);
-      };
-    });
-
-    window.parent.postMessage({
-      type: 'requestMediaPermission',
-      constraints: constraints,
-      promiseId: mediaPromiseId,
-    }, '*');
-
-    return promise;
-  }
-
-  let originalGetUserMedia = realOriginalGetUserMedia;
-
-  function interceptGetUserMedia() {
-    if (navigator.mediaDevices) {
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-        value: function(constraints) {
-          return requestMediaPermissions(constraints).then((granted) => {
-            if (granted) {
-              if (originalGetUserMedia) {
-                return originalGetUserMedia(constraints);
-              } else {
-                throw new Error("Original getUserMedia not available.");
-              }
-            } else {
-              throw new DOMException('Permission denied', 'NotAllowedError');
-            }
-          });
-        },
-        writable: false,
-        configurable: false
-      });
-    }
-  }
-
-  interceptGetUserMedia();
-
-  const observer = new MutationObserver(function(mutationsList, observer) {
-    for (const mutation of mutationsList) {
-      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'childList' && mutation.addedNodes) {
-        mutation.addedNodes.forEach(node => {
-          if (node === navigator.mediaDevices) {
-            interceptGetUserMedia();
-          }
-        });
-      }
-    }
-  });
-
-  function interceptSpeechRecognition() {
-    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
-      return;
-    }
-
-    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-    const SpeechRecognitionWrapper = function(...args) {
-      const recognizer = new OriginalSpeechRecognition(...args);
-      const originalStart = recognizer.start.bind(recognizer);
-
-      recognizer.start = function() {
-        requestMediaPermissions({ audio: true }).then(granted => {
-          if (granted) {
-            originalStart();
-          } else {
-            const errorEvent = new SpeechRecognitionErrorEvent('error');
-            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
-            recognizer.dispatchEvent(errorEvent);
-          }
-        });
-      };
-
-      return recognizer;
-    };
-
-    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
-    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
-
-    if (window.SpeechRecognition) {
-      window.SpeechRecognition = SpeechRecognitionWrapper;
-    }
-    if (window.webkitSpeechRecognition) {
-      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
-    }
-  }
-
-  interceptSpeechRecognition();
-
-  window.addEventListener('message', function(event) {
-    if (event.data) {
-      if (event.data.type === 'resolveMediaPermission') {
-        const { promiseId, granted } = event.data;
-        if (pendingMediaResolvers[promiseId]) {
-          pendingMediaResolvers[promiseId](granted);
-        }
-      }
-    }
-  });
-
-})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
-function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
-
- Copyright The Closure Library Authors.
- SPDX-License-Identifier: Apache-2.0
-*/
-function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
-let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
-null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
-G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
-16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
-(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
-(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
-url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
-</script><script data-bard-client-injected="true">((function(modelInformation) {
-  const originalFetch = window.fetch;
-  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
-  let googleLlmBaseApiUrls = [
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
-  ];
-  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-    );
-  });
-  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-
-  const pendingFetchResolvers = {};
-  let nextPromiseId = 0;
-
-  function handleStringInput(input, optionsArgument) {
-    const actualUrl = input;
-    const fetchCallArgs = [actualUrl, optionsArgument];
-    const effectiveOptions = optionsArgument || {};
-    const bodyForApiKeyCheck = effectiveOptions.body;
-    const bodyForPostMessage = effectiveOptions.body;
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  function handleRequestInput(input, optionsArgument) {
-    const actualUrl = input.url;
-    const fetchCallArgs = [input, optionsArgument];
-    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (optionsArgument) {
-      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
-      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
-      if ('body' in optionsArgument) {
-        bodyForApiKeyCheck = optionsArgument.body;
-        bodyForPostMessage = optionsArgument.body;
-      } else {
-        bodyForApiKeyCheck = undefined;
-        bodyForPostMessage = input.body;
-      }
-    } else {
-      bodyForApiKeyCheck = undefined;
-      bodyForPostMessage = input.body;
-    }
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  window.fetch = function(input, optionsArgument) {
-    let actualUrl;
-    let fetchCallArgs;
-    let effectiveOptions = {};
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (typeof input === 'string') {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
-    } else if (input instanceof Request) {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
-    } else {
-      return originalFetch.apply(window, [input, optionsArgument]);
-    }
-
-    effectiveOptions.method = effectiveOptions.method || 'GET';
-    if (!effectiveOptions.headers) {
-      effectiveOptions.headers = new Headers();
-    }
-
-
-    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
-      let apiKeyIsNull = true;
-
-      const regex = new RegExp("models/([^:]+)");
-      const modelNameMatch = actualUrl.match(regex);
-      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
-
-
-      try {
-        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
-        const apiKeyParam = urlObject.searchParams.get('key');
-        if (apiKeyParam) {
-          apiKeyIsNull = false;
-        }
-      } catch (e) {
-        // Continue checks even if URL parsing fails
-      }
-
-      if (apiKeyIsNull && effectiveOptions.headers) {
-        const h = new Headers(effectiveOptions.headers);
-        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
-        if (apiKeyHeaderValue) {
-          apiKeyIsNull = false;
-          return originalFetch.apply(window, fetchCallArgs);
-        }
-      }
-
-      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
-        try {
-          const bodyData = JSON.parse(bodyForApiKeyCheck);
-          if (bodyData && bodyData.apiKey) {
-            apiKeyIsNull = false;
-            return originalFetch.apply(window, fetchCallArgs);
-          }
-        } catch (e) {
-          // Ignore JSON parsing errors
-        }
-      }
-
-      if(apiKeyIsNull) {
-        const promiseId = nextPromiseId++;
-        const promise = new Promise((resolve) => {
-          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
-            delete pendingFetchResolvers[promiseId];
-            resolve(resolvedResponse);
-          };
-        });
-
-        let serializedBodyForPostMessage;
-        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
-            serializedBodyForPostMessage = bodyForPostMessage;
-        } else if (bodyForPostMessage instanceof ReadableStream) {
-            serializedBodyForPostMessage = null;
-        } else {
-            try {
-                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
-            } catch (e) {
-                serializedBodyForPostMessage = null;
-            }
-        }
-
-        const messageOptions = {
-            method: effectiveOptions.method,
-            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
-            body: serializedBodyForPostMessage
-        };
-
-        window.parent.postMessage({
-          type: 'requestFetch',
-          url: actualUrl,
-          modelName: modelName,
-          options: messageOptions,
-          promiseId: promiseId,
-        }, '*');
-
-        return promise;
-      }
-      return originalFetch.apply(window, fetchCallArgs);
-    }
-    return originalFetch.apply(window, fetchCallArgs);
-  };
-
-  window.addEventListener('message', function(event) {
-    if (event.data && event.data.type === 'resolveFetch') {
-      const { promiseId, response } = event.data;
-      if (pendingFetchResolvers[promiseId]) {
-        try {
-          const reconstructedResponse = new Response(response.body, {
-            status: response.status,
-            statusText: response.statusText,
-            headers: new Headers(response.headers),
-          });
-          pendingFetchResolvers[promiseId](reconstructedResponse);
-        } catch (error) {
-          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
-        }
-      }
-    }
-  });
-
-}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
-  const OVERLAY_SELECTOR =
-    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
-
-  function isVisibleOverlay(element) {
-    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
-      return false;
-    }
-    if (window.getComputedStyle(element).visibility === 'hidden') {
-      return false;
-    }
-    for (let cur = element; cur; cur = cur.parentElement) {
-      if (window.getComputedStyle(cur).display === 'none') {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  function hasOpenOverlay() {
-    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
-    for (let i = 0; i < candidates.length; i++) {
-      if (isVisibleOverlay(candidates[i])) {
-        return true;
-      }
-    }
-    try {
-      if (document.querySelector('[popover]:popover-open')) {
-        return true;
-      }
-    } catch (e) {
-      // Ignore engines that do not support :popover-open.
-    }
-    return false;
-  }
-
-  function isNonEmptySearchInput(target) {
-    return (
-      Boolean(target) &&
-      target.tagName === 'INPUT' &&
-      typeof target.type === 'string' &&
-      target.type.toLowerCase() === 'search' &&
-      typeof target.value === 'string' &&
-      target.value.length > 0
-    );
-  }
-
-  function shouldIgnoreEscape(event) {
-    return (
-      event.key !== 'Escape' ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.isComposing ||
-      event.repeat ||
-      event.keyCode === 229 ||
-      isNonEmptySearchInput(event.target)
-    );
-  }
-
-  let shouldIgnoreCaptureState = false;
-
-  window.addEventListener(
-    'keydown',
-    function(event) {
-      if (event.key === 'Escape') {
-        shouldIgnoreCaptureState =
-          hasOpenOverlay() || isNonEmptySearchInput(event.target);
-      }
-    },
-    {capture: true},
-  );
-
-  window.addEventListener('keydown', function(event) {
-    if (
-      shouldIgnoreEscape(event) ||
-      event.defaultPrevented ||
-      shouldIgnoreCaptureState
-    ) {
-      return;
-    }
-    const wasBlockedOnCapture = shouldIgnoreCaptureState;
-    queueMicrotask(function() {
-      if (event.defaultPrevented || wasBlockedOnCapture) {
-        return;
-      }
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({'type': 'escapeKey'}, '*');
-      }
-    });
-  });
-})();</script><script data-bard-client-injected="true">(function() {
-  function normalizeSlug(str) {
-    try {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^p{L}p{N}s_-]/gu, '')
-        .replace(/s+/g, '-');
-    } catch (e) {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9s_-]/g, '')
-        .replace(/s+/g, '-');
-    }
-  }
-
-  function findTargetElement(hash) {
-    if (!hash || hash === '#') {
-      return null;
-    }
-    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
-    let decodedId = rawId;
-    try {
-      decodedId = decodeURIComponent(rawId);
-    } catch (e) {
-      // Ignore URI malformed errors.
-    }
-
-    // 1. Direct ID match (raw and decoded).
-    let target = document.getElementById(rawId) || document.getElementById(decodedId);
-    if (target) {
-      return target;
-    }
-
-    // 2. Name attribute match (<a name="...">).
-    try {
-      if (typeof CSS !== 'undefined' && CSS.escape) {
-        target =
-          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
-          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
-      } else {
-        const namedElements = document.getElementsByName(rawId);
-        if (namedElements && namedElements.length > 0) {
-          return namedElements[0];
-        }
-      }
-    } catch (e) {
-      // Ignore querySelector syntax errors.
-    }
-    if (target) {
-      return target;
-    }
-
-    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
-    const targetSlug = normalizeSlug(decodedId);
-    if (targetSlug) {
-      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-        if (normalizeSlug(heading.textContent || '') === targetSlug) {
-          return heading;
-        }
-      }
-    }
-
-    return null;
-  }
-
-  document.addEventListener('click', function(event) {
-    const target = event.target;
-    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
-    if (!anchor) {
-      return;
-    }
-
-    const href = anchor.getAttribute('href');
-    if (
-      !href ||
-      href.trim().toLowerCase().startsWith('javascript:') ||
-      anchor.hasAttribute('download')
-    ) {
-      return;
-    }
-
-    // Check if the link is an in-page hash / anchor link.
-    if (href.startsWith('#')) {
-      event.preventDefault();
-      const targetElement = findTargetElement(href);
-      if (targetElement) {
-        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-      }
-      return;
-    }
-
-    // Check if the URL has the same origin/pathname but with a hash.
-    try {
-      const url = new URL(anchor.href, window.location.href);
-      if (
-        url.hash &&
-        url.origin === window.location.origin &&
-        url.pathname === window.location.pathname
-      ) {
-        event.preventDefault();
-        const targetElement = findTargetElement(url.hash);
-        if (targetElement) {
-          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-        }
-        return;
-      }
-    } catch (e) {
-      // Fall through if URL parsing fails.
-    }
-
-    // For all external or full navigation links, prevent iframe-level navigation
-    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
-    // safely in a new tab/window.
-    if (anchor.target !== '_blank') {
-      event.preventDefault();
-      window.open(anchor.href, '_blank', 'noopener,noreferrer');
-    }
-  }, {capture: true});
-})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const originalConsoleLog = console.log;
-  const originalConsoleError = console.error;
-
-    /**
-   * Normalizes an error event or a promise rejection reason into a structured error object.
-   * @param {*} errorEventOrReason The error object or reason.
-   * @return {object} Structured error data { message, name, stack }.
-   */
-  function getErrorObject(errorEventOrReason) {
-    if (errorEventOrReason instanceof Error) {
-      return {
-        message: errorEventOrReason.message,
-        name: errorEventOrReason.name,
-        stack: errorEventOrReason.stack,
-      };
-    }
-    // Fallback for non-Error objects.
-    try {
-      return {
-        message: JSON.stringify(errorEventOrReason),
-        name: 'UnknownErrorType',
-        stack: null,
-      };
-    } catch (e) {
-      return {
-        message: String(errorEventOrReason),
-        name: 'UnknownErrorTypeNonStringifiable',
-        stack: null,
-      };
-    }
-  }
-
-  /**
-   * Converts an array of arguments (from log/error) into a single string.
-   * Handles Error objects specially to include their message and stack.
-   * @param {Array<*>} args - Arguments passed to console methods.
-   * @return {string} A string representation of the arguments.
-   */
-  function stringifyArgs(args) {
-    return args
-      .map((arg) => {
-        if (arg instanceof Error) {
-          const {message, stack} = arg;
-          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
-        }
-        if (typeof arg === 'object' && arg !== null) {
-          try {
-            return JSON.stringify(arg);
-          } catch (error) {
-            return '[Circular Object]';
-          }
-        } else {
-          return String(arg);
-        }
-      })
-      .join(' ');
-  }
-
-  console.log = function(...args) {
-    const logString = stringifyArgs(args);
-    window.parent.postMessage({ type: 'log', message: logString }, '*');
-    originalConsoleLog.apply(console, args);
-  };
-
-  console.error = function(...args) {
-    let errorData;
-    if (args.length > 0 && args[0] instanceof Error) {
-      const err = args[0];
-      // If the first arg is an Error, capture its details.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        ...getErrorObject(err),
-        rawArgsString: stringifyArgs(args.slice(1)),
-        timestamp: new Date().toISOString(),
-      };
-    } else {
-      // If not an Error object, treat all args as a general error message.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        message: stringifyArgs(args),
-        name: 'ConsoleLoggedError',
-        stack: null,
-        timestamp: new Date().toISOString(),
-      };
-    }
-    window.parent.postMessage(errorData, '*');
-    originalConsoleError.apply(console, args);
-  };
-
-  // Listen for global unhandled synchronous errors.
-  window.addEventListener('error', function(event) {
-    const errorDetails = event.error ? getErrorObject(event.error) : {
-      message: event.message,
-      name: 'GlobalError',
-      stack: null,
-      filename: event.filename,
-      lineno: event.lineno,
-      colno: event.colno,
-    };
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'global',
-      ...errorDetails,
-      message: errorDetails.message || event.message,
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-  // Listen for unhandled promise rejections (asynchronous errors).
-  window.addEventListener('unhandledrejection', function(event) {
-    const errorDetails = getErrorObject(event.reason);
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'unhandledrejection',
-      ...errorDetails,
-      message: errorDetails.message || 'Unhandled Promise Rejection',
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-})();</script>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#A62925">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#A62925" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>鐵板神數 · Android 離線萬二條文版</title>
 
   <style>
@@ -822,10 +59,10 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       position: sticky;
       top: 0;
       z-index: 40;
-      background: rgba(251, 248, 240, 0.95);
+      background: rgba(251, 248, 240, 0.96);
       backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--border);
-      padding: 10px 16px;
+      padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px 16px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -837,6 +74,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       align-items: center;
       gap: 10px;
       min-width: 0;
+      flex: 1;
     }
 
     .brand-seal {
@@ -859,7 +97,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       font-family: var(--serif);
       font-size: 17px;
       font-weight: 900;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.08em;
       color: var(--ink);
       white-space: nowrap;
       overflow: hidden;
@@ -869,10 +107,10 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     .brand-sub {
       font-size: 11px;
       color: var(--muted);
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      margin-top: 1px;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .offline-pill {
@@ -1160,11 +398,13 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     .grid-4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
     .grid-5 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
     .grid-responsive-2 { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    .span-mobile-2 { grid-column: 1 / -1; }
 
     @media (min-width: 640px) {
       .grid-4 { grid-template-columns: repeat(4, 1fr); }
       .grid-5 { grid-template-columns: repeat(5, 1fr); }
       .grid-responsive-2 { grid-template-columns: repeat(2, 1fr); }
+      .span-mobile-2 { grid-column: auto; }
     }
 
     /* 分段頁籤 */
@@ -1320,7 +560,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       transition: width 0.2s ease;
     }
 
-    /* Android 底部導覽列 */
+    /* Android 底部導覽列（三欄均衡排版） */
     .bottom-nav {
       position: fixed;
       left: 0;
@@ -1333,7 +573,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       backdrop-filter: blur(12px);
       border-top: 1px solid var(--border);
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(3, 1fr);
       box-shadow: 0 -4px 18px rgba(30, 27, 24, 0.08);
     }
 
@@ -1432,20 +672,6 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       overflow-y: auto;
     }
 
-    /* 程式碼預覽區（Android Kotlin 打包專案） */
-    .code-box {
-      background: #1C1917;
-      color: #F5EFE0;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 11.5px;
-      line-height: 1.55;
-      padding: 12px;
-      border-radius: 10px;
-      overflow-x: auto;
-      max-height: 280px;
-      white-space: pre;
-    }
-
     @keyframes fadeUp {
       from { opacity: 0; transform: translateY(6px); }
       to { opacity: 1; transform: translateY(0); }
@@ -1463,22 +689,13 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <div class="app-brand">
       <div class="brand-seal">鐵</div>
       <div style="min-width:0;">
-        <div class="brand-title">鐵板神數 · 萬二條文離線版</div>
-        <div class="brand-sub">
-          <span>皇極起數</span>
-          <span>·</span>
-          <span>考時定刻</span>
-          <span>·</span>
-          <span>Android App</span>
-        </div>
+        <div class="brand-title">鐵板神數</div>
+        <div class="brand-sub">皇極起數 · 考時定刻 · 滾卦詳解</div>
       </div>
     </div>
-    <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-      <button type="button" class="btn btn-primary btn-sm" style="min-height:30px; padding:4px 10px; font-size:11.5px;" onclick="jumpToApkZipBuilder()">📦 專案 ZIP</button>
-      <div id="offline-status-pill" class="offline-pill" title="12,000 條文已全數本機離線就緒">
-        <span class="offline-dot"></span>
-        <span id="offline-status-text">離線 12,000 條</span>
-      </div>
+    <div id="offline-status-pill" class="offline-pill" title="12,000 條文已全數本機離線就緒">
+      <span class="offline-dot"></span>
+      <span id="offline-status-text">離線 12,000 條</span>
     </div>
   </header>
 
@@ -1513,33 +730,33 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         <!-- 面板 A：公曆 -->
         <div id="panel-solar">
           <div class="grid-5" style="margin-bottom:14px;">
-            <div>
+            <div class="span-mobile-2">
               <label class="field-label" for="in-year">出生年份</label>
-              <input id="in-year" class="input" type="number" min="1920" max="2030" value="1988">
+              <input id="in-year" class="input" type="number" min="1920" max="2030" value="1988" />
             </div>
             <div>
               <label class="field-label" for="in-month">月份</label>
-              <select id="in-month" class="select"><option value="1">1 月</option><option value="2">2 月</option><option value="3">3 月</option><option value="4">4 月</option><option value="5">5 月</option><option value="6">6 月</option><option value="7">7 月</option><option value="8">8 月</option><option value="9">9 月</option><option value="10">10 月</option><option value="11">11 月</option><option value="12">12 月</option></select>
+              <select id="in-month" class="select"></select>
             </div>
             <div>
               <label class="field-label" for="in-day">日期</label>
-              <select id="in-day" class="select"><option value="1">1 日</option><option value="2">2 日</option><option value="3">3 日</option><option value="4">4 日</option><option value="5">5 日</option><option value="6">6 日</option><option value="7">7 日</option><option value="8">8 日</option><option value="9">9 日</option><option value="10">10 日</option><option value="11">11 日</option><option value="12">12 日</option><option value="13">13 日</option><option value="14">14 日</option><option value="15">15 日</option><option value="16">16 日</option><option value="17">17 日</option><option value="18">18 日</option><option value="19">19 日</option><option value="20">20 日</option><option value="21">21 日</option><option value="22">22 日</option><option value="23">23 日</option><option value="24">24 日</option><option value="25">25 日</option><option value="26">26 日</option><option value="27">27 日</option><option value="28">28 日</option><option value="29">29 日</option><option value="30">30 日</option><option value="31">31 日</option></select>
+              <select id="in-day" class="select"></select>
             </div>
             <div>
               <label class="field-label" for="in-hour">小時 (0-23)</label>
-              <select id="in-hour" class="select"><option value="0">00 時</option><option value="1">01 時</option><option value="2">02 時</option><option value="3">03 時</option><option value="4">04 時</option><option value="5">05 時</option><option value="6">06 時</option><option value="7">07 時</option><option value="8">08 時</option><option value="9">09 時</option><option value="10">10 時</option><option value="11">11 時</option><option value="12">12 時</option><option value="13">13 時</option><option value="14">14 時</option><option value="15">15 時</option><option value="16">16 時</option><option value="17">17 時</option><option value="18">18 時</option><option value="19">19 時</option><option value="20">20 時</option><option value="21">21 時</option><option value="22">22 時</option><option value="23">23 時</option></select>
+              <select id="in-hour" class="select"></select>
             </div>
             <div>
               <label class="field-label" for="in-minute">分鐘 (0-59)</label>
-              <select id="in-minute" class="select"><option value="0">00 分</option><option value="1">01 分</option><option value="2">02 分</option><option value="3">03 分</option><option value="4">04 分</option><option value="5">05 分</option><option value="6">06 分</option><option value="7">07 分</option><option value="8">08 分</option><option value="9">09 分</option><option value="10">10 分</option><option value="11">11 分</option><option value="12">12 分</option><option value="13">13 分</option><option value="14">14 分</option><option value="15">15 分</option><option value="16">16 分</option><option value="17">17 分</option><option value="18">18 分</option><option value="19">19 分</option><option value="20">20 分</option><option value="21">21 分</option><option value="22">22 分</option><option value="23">23 分</option><option value="24">24 分</option><option value="25">25 分</option><option value="26">26 分</option><option value="27">27 分</option><option value="28">28 分</option><option value="29">29 分</option><option value="30">30 分</option><option value="31">31 分</option><option value="32">32 分</option><option value="33">33 分</option><option value="34">34 分</option><option value="35">35 分</option><option value="36">36 分</option><option value="37">37 分</option><option value="38">38 分</option><option value="39">39 分</option><option value="40">40 分</option><option value="41">41 分</option><option value="42">42 分</option><option value="43">43 分</option><option value="44">44 分</option><option value="45">45 分</option><option value="46">46 分</option><option value="47">47 分</option><option value="48">48 分</option><option value="49">49 分</option><option value="50">50 分</option><option value="51">51 分</option><option value="52">52 分</option><option value="53">53 分</option><option value="54">54 分</option><option value="55">55 分</option><option value="56">56 分</option><option value="57">57 分</option><option value="58">58 分</option><option value="59">59 分</option></select>
+              <select id="in-minute" class="select"></select>
             </div>
           </div>
 
           <div style="margin-bottom:14px;">
             <span class="field-label">命造性別</span>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <label class="radio-chip"><input type="radio" name="gender-solar" value="乾造（男）" checked=""> 乾造（男）</label>
-              <label class="radio-chip"><input type="radio" name="gender-solar" value="坤造（女）"> 坤造（女）</label>
+              <label class="radio-chip"><input type="radio" name="gender-solar" value="乾造（男）" checked /> 乾造（男）</label>
+              <label class="radio-chip"><input type="radio" name="gender-solar" value="坤造（女）" /> 坤造（女）</label>
             </div>
           </div>
 
@@ -1553,19 +770,19 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
           <div class="grid-4" style="margin-bottom:14px;">
             <div class="sub-box">
               <div class="serif" style="font-size:12px; font-weight:800; color:var(--bronze); text-align:center; margin-bottom:6px;">年柱</div>
-              <div class="grid-2"><select id="bz-y-stem" class="select serif"><option value="0">甲</option><option value="1">乙</option><option value="2">丙</option><option value="3">丁</option><option value="4">戊</option><option value="5">己</option><option value="6">庚</option><option value="7">辛</option><option value="8">壬</option><option value="9">癸</option></select><select id="bz-y-branch" class="select serif"><option value="0">子</option><option value="1">丑</option><option value="2">寅</option><option value="3">卯</option><option value="4">辰</option><option value="5">巳</option><option value="6">午</option><option value="7">未</option><option value="8">申</option><option value="9">酉</option><option value="10">戌</option><option value="11">亥</option></select></div>
+              <div class="grid-2"><select id="bz-y-stem" class="select serif"></select><select id="bz-y-branch" class="select serif"></select></div>
             </div>
             <div class="sub-box">
               <div class="serif" style="font-size:12px; font-weight:800; color:var(--bronze); text-align:center; margin-bottom:6px;">月柱</div>
-              <div class="grid-2"><select id="bz-m-stem" class="select serif"><option value="0">甲</option><option value="1">乙</option><option value="2">丙</option><option value="3">丁</option><option value="4">戊</option><option value="5">己</option><option value="6">庚</option><option value="7">辛</option><option value="8">壬</option><option value="9">癸</option></select><select id="bz-m-branch" class="select serif"><option value="0">子</option><option value="1">丑</option><option value="2">寅</option><option value="3">卯</option><option value="4">辰</option><option value="5">巳</option><option value="6">午</option><option value="7">未</option><option value="8">申</option><option value="9">酉</option><option value="10">戌</option><option value="11">亥</option></select></div>
+              <div class="grid-2"><select id="bz-m-stem" class="select serif"></select><select id="bz-m-branch" class="select serif"></select></div>
             </div>
             <div class="sub-box" style="border-color:rgba(166,41,37,0.5);">
               <div class="serif" style="font-size:12px; font-weight:800; color:var(--cinnabar); text-align:center; margin-bottom:6px;">日柱（日主）</div>
-              <div class="grid-2"><select id="bz-d-stem" class="select serif"><option value="0">甲</option><option value="1">乙</option><option value="2">丙</option><option value="3">丁</option><option value="4">戊</option><option value="5">己</option><option value="6">庚</option><option value="7">辛</option><option value="8">壬</option><option value="9">癸</option></select><select id="bz-d-branch" class="select serif"><option value="0">子</option><option value="1">丑</option><option value="2">寅</option><option value="3">卯</option><option value="4">辰</option><option value="5">巳</option><option value="6">午</option><option value="7">未</option><option value="8">申</option><option value="9">酉</option><option value="10">戌</option><option value="11">亥</option></select></div>
+              <div class="grid-2"><select id="bz-d-stem" class="select serif"></select><select id="bz-d-branch" class="select serif"></select></div>
             </div>
             <div class="sub-box">
               <div class="serif" style="font-size:12px; font-weight:800; color:var(--bronze); text-align:center; margin-bottom:6px;">時柱</div>
-              <div class="grid-2"><select id="bz-h-stem" class="select serif"><option value="0">甲</option><option value="1">乙</option><option value="2">丙</option><option value="3">丁</option><option value="4">戊</option><option value="5">己</option><option value="6">庚</option><option value="7">辛</option><option value="8">壬</option><option value="9">癸</option></select><select id="bz-h-branch" class="select serif"><option value="0">子</option><option value="1">丑</option><option value="2">寅</option><option value="3">卯</option><option value="4">辰</option><option value="5">巳</option><option value="6">午</option><option value="7">未</option><option value="8">申</option><option value="9">酉</option><option value="10">戌</option><option value="11">亥</option></select></div>
+              <div class="grid-2"><select id="bz-h-stem" class="select serif"></select><select id="bz-h-branch" class="select serif"></select></div>
             </div>
           </div>
 
@@ -1573,8 +790,8 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             <div>
               <span class="field-label">命造性別</span>
               <div style="display:flex; gap:10px; flex-wrap:wrap;">
-                <label class="radio-chip"><input type="radio" name="gender-bazi" value="乾造（男）" checked=""> 乾造（男）</label>
-                <label class="radio-chip"><input type="radio" name="gender-bazi" value="坤造（女）"> 坤造（女）</label>
+                <label class="radio-chip"><input type="radio" name="gender-bazi" value="乾造（男）" checked /> 乾造（男）</label>
+                <label class="radio-chip"><input type="radio" name="gender-bazi" value="坤造（女）" /> 坤造（女）</label>
               </div>
             </div>
             <div>
@@ -1583,7 +800,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
                 <option value="1">初刻（00–14分）</option>
                 <option value="2">二刻（15–29分）</option>
                 <option value="3">三刻（30–44分）</option>
-                <option value="4" selected="">四刻（45–59分）</option>
+                <option value="4" selected>四刻（45–59分）</option>
                 <option value="5">五刻（60–74分）</option>
                 <option value="6">六刻（75–89分）</option>
                 <option value="7">七刻（90–104分）</option>
@@ -1662,17 +879,17 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             <h3 class="title-bar" style="margin-bottom:2px;">六親考刻校正</h3>
             <div>
               <label class="field-label" for="fam-father">父親生肖</label>
-              <select id="fam-father" class="select" onchange="updateKeVerification()"><option value="鼠">屬鼠</option><option value="牛">屬牛</option><option value="虎">屬虎</option><option value="兔">屬兔</option><option value="龍">屬龍</option><option value="蛇">屬蛇</option><option value="馬">屬馬</option><option value="羊">屬羊</option><option value="猴">屬猴</option><option value="雞">屬雞</option><option value="狗">屬狗</option><option value="豬">屬豬</option></select>
+              <select id="fam-father" class="select" onchange="updateKeVerification()"></select>
             </div>
             <div>
               <label class="field-label" for="fam-mother">母親生肖</label>
-              <select id="fam-mother" class="select" onchange="updateKeVerification()"><option value="鼠">屬鼠</option><option value="牛">屬牛</option><option value="虎">屬虎</option><option value="兔">屬兔</option><option value="龍">屬龍</option><option value="蛇">屬蛇</option><option value="馬">屬馬</option><option value="羊">屬羊</option><option value="猴">屬猴</option><option value="雞">屬雞</option><option value="狗">屬狗</option><option value="豬">屬豬</option></select>
+              <select id="fam-mother" class="select" onchange="updateKeVerification()"></select>
             </div>
             <div>
               <label class="field-label" for="fam-siblings">兄弟姊妹人數 / 排行</label>
               <select id="fam-siblings" class="select" onchange="updateKeVerification()">
                 <option value="獨子／獨女（無手足）">獨子／獨女（無手足）</option>
-                <option value="手足二人（居長）" selected="">手足二人（居長）</option>
+                <option value="手足二人（居長）" selected>手足二人（居長）</option>
                 <option value="手足二人（居次）">手足二人（居次）</option>
                 <option value="手足三人（居長）">手足三人（居長）</option>
                 <option value="手足三人（居中或幼）">手足三人（居中或幼）</option>
@@ -1716,11 +933,11 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         <div class="sub-box" style="text-align:center; padding:22px 14px;">
           <div id="bagua-wheel" class="bagua-wheel">
             <svg width="56" height="56" viewBox="0 0 100 100" fill="none">
-              <circle cx="50" cy="50" r="44" stroke="#9A7638" stroke-width="2.5"></circle>
-              <circle cx="50" cy="50" r="24" stroke="#A62925" stroke-width="2.5"></circle>
-              <path d="M50 26 A12 12 0 0 1 50 50 A12 12 0 0 0 50 74 A24 24 0 0 1 50 26 Z" fill="#A62925"></path>
-              <circle cx="50" cy="38" r="3.5" fill="#FBF8F0"></circle>
-              <circle cx="50" cy="62" r="3.5" fill="#A62925"></circle>
+              <circle cx="50" cy="50" r="44" stroke="#9A7638" stroke-width="2.5" />
+              <circle cx="50" cy="50" r="24" stroke="#A62925" stroke-width="2.5" />
+              <path d="M50 26 A12 12 0 0 1 50 50 A12 12 0 0 0 50 74 A24 24 0 0 1 50 26 Z" fill="#A62925" />
+              <circle cx="50" cy="38" r="3.5" fill="#FBF8F0" />
+              <circle cx="50" cy="62" r="3.5" fill="#A62925" />
             </svg>
           </div>
           <div id="rolling-display" class="mono" style="font-size:24px; font-weight:900; letter-spacing:0.12em; margin-bottom:6px;">待命起卦</div>
@@ -1740,7 +957,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 
         <div class="btn-row" style="margin-top:18px; padding-top:14px; border-top:1px solid rgba(154,118,56,0.25);">
           <button type="button" class="btn btn-outline" onclick="goToStep(3)">← 返回考刻</button>
-          <button id="btn-to-step5" type="button" class="btn btn-primary" disabled="" onclick="goToStep(5)">查表詳解（300字） →</button>
+          <button id="btn-to-step5" type="button" class="btn btn-primary" disabled onclick="goToStep(5)">查表詳解（300字） →</button>
         </div>
       </section>
 
@@ -1809,12 +1026,15 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             <h2 class="section-title">鐵板萬二條文離線總庫（1001–13000）</h2>
             <p class="section-desc">完整收錄十二地支集共 12,000 條離線條文，支援編號直查、關鍵字全文檢索與即時 300 字詳解。</p>
           </div>
-          <span id="lib-total-badge" class="badge badge-cinnabar">12,000 條</span>
+          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+            <span id="lib-total-badge" class="badge badge-cinnabar">12,000 條</span>
+            <button type="button" class="btn btn-outline btn-sm" onclick="openDbModal()">⚙️ 管理</button>
+          </div>
         </div>
 
         <!-- 搜尋列 -->
         <div style="display:flex; gap:8px; margin-bottom:12px;">
-          <input id="lib-search" class="input" type="text" placeholder="輸入編號 (1001–13000) 或關鍵字 (如 功名、婚姻、財祿)…" oninput="onLibrarySearchInput()" onkeydown="if(event.key==='Enter') runLibrarySearch()">
+          <input id="lib-search" class="input" type="text" placeholder="輸入編號 (1001–13000) 或關鍵字 (如 功名、婚姻、財祿)…" oninput="onLibrarySearchInput()" onkeydown="if(event.key==='Enter') runLibrarySearch()" />
           <button type="button" class="btn btn-primary" style="flex-shrink:0;" onclick="runLibrarySearch()">查詢</button>
         </div>
 
@@ -1834,7 +1054,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
               <option value="平">平</option>
             </select>
           </div>
-          <span id="lib-match-info" style="font-size:12px; color:var(--muted);">符合 12,000 條</span>
+          <span id="lib-match-info" style="font-size:12px; color:var(--muted);"></span>
         </div>
 
         <!-- 條文清單 -->
@@ -1842,8 +1062,8 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 
         <!-- 分頁控制 -->
         <div class="btn-row" style="margin-top:14px; padding-top:12px; border-top:1px solid rgba(154,118,56,0.25);">
-          <button id="lib-prev" type="button" class="btn btn-outline btn-sm" onclick="changeLibraryPage(-1)" disabled="">← 上一頁</button>
-          <span id="lib-page-label" style="font-size:12.5px; font-weight:700; color:var(--ink);">第 1 / 600 頁</span>
+          <button id="lib-prev" type="button" class="btn btn-outline btn-sm" onclick="changeLibraryPage(-1)">← 上一頁</button>
+          <span id="lib-page-label" style="font-size:12.5px; font-weight:700; color:var(--ink);"></span>
           <button id="lib-next" type="button" class="btn btn-outline btn-sm" onclick="changeLibraryPage(1)">下一頁 →</button>
         </div>
       </div>
@@ -1871,118 +1091,9 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       </div>
     </div>
 
-    <!-- =================================================================
-         TAB 4: Android 離線資料庫管理與 APK 封裝工具
-         ================================================================= -->
-    <div id="tab-android" class="fade-up hidden">
-      <!-- 離線資料庫狀態與自訂古籍匯入 -->
-      <div class="card">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title">離線萬二條文庫管理（IndexedDB）</h2>
-            <p class="section-desc">本機已內建 12,000 條完整條文；您亦可隨時匯入自備之古籍原版 12,000 條文檔（JSON / TXT / CSV）覆寫至本機。</p>
-          </div>
-          <span id="db-state-badge" class="badge badge-bronze">IndexedDB 已就緒</span>
-        </div>
-
-        <div class="sub-box" style="margin-bottom:12px;">
-          <div style="display:flex; justify-content:space-between; font-size:12.5px; font-weight:700; margin-bottom:6px;">
-            <span id="db-progress-label">本機 IndexedDB 離線索引就緒</span>
-            <span id="db-progress-num">12,000 / 12,000</span>
-          </div>
-          <div class="progress-track">
-            <div id="db-progress-fill" class="progress-fill" style="width: 100%;"></div>
-          </div>
-          <div id="db-custom-count" style="font-size:11.5px; color:var(--muted); margin-top:6px;">目前使用內建 12,000 條離線條文庫（子集 1001 至 亥集 13000），可隨時匯入自備古籍覆寫。</div>
-        </div>
-
-        <div style="display:flex; flex-wrap:wrap; gap:8px;">
-          <label class="btn btn-primary btn-sm" style="cursor:pointer;">
-            📥 匯入自訂 12,000 條文檔 (.json/.txt/.csv)
-            <input id="custom-db-file" type="file" accept=".json,.txt,.csv" class="hidden" onchange="handleImportCustomClauses(event)">
-          </label>
-          <button type="button" class="btn btn-outline btn-sm" onclick="exportAll12000Json()">📤 匯出完整 12,000 條 JSON</button>
-          <button type="button" class="btn btn-outline btn-sm" onclick="rebuildIndexedDB()">🔄 重建離線索引</button>
-        </div>
-
-        <div style="font-size:11.5px; color:var(--muted); margin-top:10px; line-height:1.6;">
-          <strong>自訂匯入格式支援：</strong>① 純文字每行 <code>編號 條文內容</code>（例如 <code>1001 筆花開處墨香濃...</code>）；② CSV <code>num,verse,luck,theme</code>；③ JSON 陣列 <code>[{"num":1001,"verse":"..."}]</code>。
-        </div>
-      </div>
-
-      <!-- Android APK 一鍵封裝中心 -->
-      <div id="apk-builder-card" class="card">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title">Android APK 離線打包與雲端編譯中心</h2>
-            <p class="section-desc">一鍵匯出完整 Android 專案壓縮包（已自動內嵌萬二條文核心檔與免費 GitHub 雲端自動編譯流程），免裝 Android Studio 亦可產出正式 .apk。</p>
-          </div>
-          <span class="seal">APK Builder</span>
-        </div>
-
-        <!-- 方式一：一鍵下載完整可編譯 Android APK 專案 ZIP -->
-        <div class="sub-box" style="margin-bottom:14px; border-color:rgba(166,41,37,0.45); background:rgba(166,41,37,0.04);">
-          <h3 class="title-bar" style="margin-bottom:6px;">方式一（推薦）：一鍵下載完整 Android APK 專案包 (.zip)</h3>
-          <p style="font-size:12.5px; color:var(--ink); margin:0 0 8px 0; line-height:1.7;">
-            壓縮包已自動整合 <code>assets/index.html</code>（完整 12,000 條離線版）、<code>MainActivity.kt</code>、啟動圖示、Gradle 建置檔與 <code>.github/workflows/build-apk.yml</code>：
-          </p>
-          <ul style="margin:0 0 12px 0; padding-left:18px; font-size:12px; color:var(--muted); line-height:1.8;">
-            <li><strong style="color:var(--ink);">免裝軟體雲端編譯：</strong>解壓後上傳至免費 GitHub Repository → 開啟 <strong>Actions</strong> 分頁等待約 2 分鐘 → 直接下載 <code>TiebanShenshu-offline-12000.apk</code>。</li>
-            <li><strong style="color:var(--ink);">本機 Android Studio 編譯：</strong>解壓後於 Android Studio 點選 <strong>Open</strong> → <strong>Build &gt; Build APK(s)</strong> 即可取得 <code>.apk</code>。</li>
-          </ul>
-          <div style="display:flex; flex-wrap:wrap; gap:8px;">
-            <button type="button" class="btn btn-primary" onclick="downloadCompleteAndroidProjectZip(this)" disabled="">正在打包完整專案…</button>
-            <button type="button" class="btn btn-outline btn-sm" onclick="downloadSelfAsAssetHtml()">⬇️ 僅下載離線核心檔 (index.html)</button>
-          </div>
-
-          <!-- ZIP 下載就緒與沙盒阻擋備援區 -->
-          <div id="zip-ready-box" class="hidden" style="margin-top:12px; padding:12px; border-radius:10px; background:var(--card); border:1.5px solid var(--cinnabar);">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-              <strong class="serif" style="color:var(--cinnabar); font-size:14px;">✅ 專案壓縮包已生成完畢</strong>
-              <span id="zip-meta-info" class="badge badge-bronze">TiebanShenshu_Android_APK_Project.zip</span>
-            </div>
-            <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-              <a id="zip-direct-link" href="#" download="TiebanShenshu_Android_APK_Project.zip" class="btn btn-primary btn-sm">⬇️ 直接點擊下載 (.zip)</a>
-              <a id="zip-datauri-link" href="#" download="TiebanShenshu_Android_APK_Project.zip" class="btn btn-outline btn-sm">🔗 備援連結（右鍵另存連結為…）</a>
-            </div>
-            <div style="font-size:11.5px; color:var(--muted); line-height:1.65; padding-top:8px; border-top:1px dashed rgba(154,118,56,0.35);">
-              <strong style="color:var(--ink);">若「預覽視窗」阻擋瀏覽器下載檔案：</strong>
-              可點擊下方按鈕複製終端機指令，貼上執行即可直接將 <code>TiebanShenshu_Android_APK_Project.zip</code> 寫入您的<strong>電腦桌面</strong>；或先將本 HTML 存檔至電腦以 Chrome 開啟再下載。
-              <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
-                <button type="button" class="btn btn-dark btn-sm" onclick="copyZipTerminalCommand('win')">🪟 複製 Windows PowerShell 存檔至桌面指令</button>
-                <button type="button" class="btn btn-dark btn-sm" onclick="copyZipTerminalCommand('mac')">🍎 複製 macOS / Linux 存檔至桌面指令</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 方式二：檢視與單檔下載 Kotlin / Gradle / Workflow 原始碼 -->
-        <div class="sub-box">
-          <h3 class="title-bar bronze" style="margin-bottom:6px;">專案核心檔案預覽（無須網路權限・內建 MediaStore 原生存檔）</h3>
-          <p style="font-size:12px; color:var(--muted); margin:0 0 10px 0;">
-            所有檔案皆已自動打包於上方 <code>.zip</code> 中，亦可在此檢視、複製或單獨下載：
-          </p>
-
-          <div class="segmented" style="margin-bottom:10px;">
-            <button id="apk-tab-kt" type="button" class="seg-btn active" onclick="showApkSnippet('kt')">MainActivity.kt</button>
-            <button id="apk-tab-manifest" type="button" class="seg-btn" onclick="showApkSnippet('manifest')">Manifest</button>
-            <button id="apk-tab-gradle" type="button" class="seg-btn" onclick="showApkSnippet('gradle')">Gradle</button>
-            <button id="apk-tab-workflow" type="button" class="seg-btn" onclick="showApkSnippet('workflow')">雲端編譯.yml</button>
-          </div>
-
-          <pre id="apk-code-preview" class="code-box"></pre>
-
-          <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;">
-            <button type="button" class="btn btn-dark btn-sm" onclick="copyCurrentApkSnippet()">📋 複製目前程式碼</button>
-            <button type="button" class="btn btn-outline btn-sm" onclick="downloadCurrentApkSnippet()">⬇️ 下載此檔案</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
   </main>
 
-  <!-- Android 底部導覽列 -->
+  <!-- Android 底部導覽列（三欄簡潔介面） -->
   <nav class="bottom-nav" aria-label="主導覽">
     <button id="nav-divine" type="button" class="nav-btn active" onclick="switchMainTab('divine')">
       <span class="nav-ico">☯</span>
@@ -1995,10 +1106,6 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <button id="nav-history" type="button" class="nav-btn" onclick="switchMainTab('history')">
       <span class="nav-ico">🗂️</span>
       <span>命書閣</span>
-    </button>
-    <button id="nav-android" type="button" class="nav-btn" onclick="switchMainTab('android')">
-      <span class="nav-ico">📱</span>
-      <span>Android 離線</span>
     </button>
   </nav>
 
@@ -2016,6 +1123,49 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         </div>
       </div>
       <div id="modal-clause-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- 本機離線條文庫管理彈出 Bottom Sheet（由萬二條文頁「⚙️ 管理」開啟） -->
+  <div id="db-modal" class="modal-backdrop hidden" onclick="if(event.target===this) closeDbModal()">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <div class="serif" style="font-size:17px; font-weight:900; color:var(--ink);">離線萬二條文庫管理</div>
+          <div style="font-size:11.5px; color:var(--muted);">支援匯入自備古籍條文檔或備份本機資料庫</div>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="closeDbModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+          <span class="serif" style="font-size:14px; font-weight:800;">本機離線索引狀態</span>
+          <span id="db-state-badge" class="badge badge-bronze">檢測中…</span>
+        </div>
+
+        <div class="sub-box" style="margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; font-size:12.5px; font-weight:700; margin-bottom:6px;">
+            <span id="db-progress-label">本機 IndexedDB 同步狀態</span>
+            <span id="db-progress-num">12,000 / 12,000</span>
+          </div>
+          <div class="progress-track">
+            <div id="db-progress-fill" class="progress-fill" style="width:100%;"></div>
+          </div>
+          <div id="db-custom-count" style="font-size:11.5px; color:var(--muted); margin-top:6px;"></div>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+            📥 匯入自訂條文檔 (.json/.txt/.csv)
+            <input id="custom-db-file" type="file" accept=".json,.txt,.csv" class="hidden" onchange="handleImportCustomClauses(event)" />
+          </label>
+          <button type="button" class="btn btn-outline btn-sm" onclick="exportAll12000Json()">📤 匯出 12,000 條 JSON</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="rebuildIndexedDB()">🔄 重建離線索引</button>
+        </div>
+
+        <div style="font-size:11.5px; color:var(--muted); margin-top:12px; line-height:1.65;">
+          <strong>自訂匯入格式：</strong>① 純文字每行 <code>編號 條文內容</code>（如 <code>1001 筆花開處墨香濃...</code>）；② CSV <code>num,verse,luck,theme</code>；③ JSON 陣列 <code>[{"num":1001,"verse":"..."}]</code>。
+        </div>
+      </div>
     </div>
   </div>
 
@@ -2850,9 +2000,6 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       histTab: 'charts',
       bookmarks: new Set(),
       modalClauseNum: null,
-      apkTab: 'kt',
-      lastZipUrl: null,
-      lastZipBase64: '',
     };
 
     function showToast(msg) {
@@ -2902,13 +2049,13 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
 
-    // 頂部捷徑：直接切換至「Android 離線」分頁並定位至 APK 專案包區
-    function jumpToApkZipBuilder() {
-      switchMainTab('android');
-      setTimeout(() => {
-        const card = document.getElementById('apk-builder-card');
-        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
+    function openDbModal() {
+      updateOfflineDbUI();
+      document.getElementById('db-modal').classList.remove('hidden');
+    }
+
+    function closeDbModal() {
+      document.getElementById('db-modal').classList.add('hidden');
     }
 
     // =========================================================================
@@ -3147,12 +2294,11 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 
     function switchMainTab(tab) {
       state.mainTab = tab;
-      ['divine', 'library', 'history', 'android'].forEach((t) => {
+      ['divine', 'library', 'history'].forEach((t) => {
         document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
         document.getElementById(`nav-${t}`).classList.toggle('active', t === tab);
       });
       if (tab === 'history') renderHistoryTab();
-      if (tab === 'android') updateOfflineDbUI();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -4249,7 +3395,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       ctx.font = `500 11px ${sansFont}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText('鐵板神數 · Android 離線萬二條文版 典藏命書', left, footY);
+      ctx.fillText('鐵板神數 · 萬二條文離線版 典藏命書', left, footY);
       ctx.textAlign = 'right';
       ctx.fillText('僅供中華傳統命理文化研習與參考', left + contentW, footY);
 
@@ -4423,526 +3569,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     }
 
     // =========================================================================
-    // 9. Android Studio Kotlin APK 打包原始碼產生器與純原生 ZIP 專案匯出引擎
-    // =========================================================================
-    const APK_SNIPPETS = {
-      kt: {
-        filename: 'MainActivity.kt',
-        code: `package com.tieban.shenshu.offline
-
-import android.annotation.SuppressLint
-import android.content.ContentValues
-import android.os.Build
-import android.os.Bundle
-import android.os.Environment
-import android.provider.MediaStore
-import android.util.Base64
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Toast
-import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AppCompatActivity
-import java.io.File
-import java.io.FileOutputStream
-
-/**
- * 鐵板神數 · Android 純離線萬二條文版
- * 直接載入 app/src/main/assets/index.html，無須網路權限即可全功能離線運行
- */
-class MainActivity : AppCompatActivity() {
-
-    private lateinit var webView: WebView
-
-    @SuppressLint("SetJavaScriptEnabled")
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        webView = WebView(this).apply {
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                databaseEnabled = true
-                allowFileAccess = true
-                allowContentAccess = true
-                cacheMode = WebSettings.LOAD_NO_CACHE
-            }
-            webViewClient = WebViewClient()
-            webChromeClient = WebChromeClient()
-            addJavascriptInterface(AndroidOfflineBridge(), "AndroidBridge")
-            loadUrl("file:///android_asset/index.html")
-        }
-
-        setContentView(webView)
-
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (webView.canGoBack()) webView.goBack() else finish()
-            }
-        })
-    }
-
-    inner class AndroidOfflineBridge {
-        @JavascriptInterface
-        fun saveBase64File(filename: String, mimeType: String, base64Data: String) {
-            try {
-                val bytes = Base64.decode(base64Data, Base64.DEFAULT)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Downloads.DISPLAY_NAME, filename)
-                        put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/鐵板神數")
-                    }
-                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    uri?.let { contentResolver.openOutputStream(it)?.use { out -> out.write(bytes) } }
-                } else {
-                    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "鐵板神數")
-                    if (!dir.exists()) dir.mkdirs()
-                    FileOutputStream(File(dir, filename)).use { it.write(bytes) }
-                }
-                runOnUiThread {
-                    Toast.makeText(this@MainActivity, "已儲存至 下載/鐵板神數/$filename", Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    Toast.makeText(this@MainActivity, "存檔失敗：\${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-}`,
-      },
-      manifest: {
-        filename: 'AndroidManifest.xml',
-        code: `<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
-    <!-- 純離線應用程式：完全無須 INTERNET 網路權限 -->
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
-
-    <application
-        android:allowBackup="true"
-        android:icon="@drawable/ic_launcher"
-        android:roundIcon="@drawable/ic_launcher"
-        android:label="鐵板神數離線版"
-        android:supportsRtl="true"
-        android:theme="@style/Theme.AppCompat.Light.NoActionBar">
-
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-    </application>
-</manifest>`,
-      },
-      gradle: {
-        filename: 'app/build.gradle.kts',
-        code: `plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-}
-
-android {
-    namespace = "com.tieban.shenshu.offline"
-    compileSdk = 34
-
-    defaultConfig {
-        applicationId = "com.tieban.shenshu.offline"
-        minSdk = 24
-        targetSdk = 34
-        versionCode = 1
-        versionName = "2.0.0-offline-12000"
-    }
-
-    buildTypes {
-        release {
-            isMinifyEnabled = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
-        }
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-}
-
-dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("androidx.activity:activity-ktx:1.9.0")
-}`,
-      },
-      workflow: {
-        filename: 'build-apk.yml',
-        code: `name: Build Offline Android APK
-
-on:
-  push:
-    branches: [ main, master ]
-  workflow_dispatch:
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.9
-
-      - name: Build Debug APK
-        run: gradle assembleDebug
-
-      - name: Copy APK Output
-        run: cp app/build/outputs/apk/debug/app-debug.apk TiebanShenshu-offline-12000.apk
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: TiebanShenshu-offline-APK
-          path: TiebanShenshu-offline-12000.apk`,
-      },
-    };
-
-    function showApkSnippet(key) {
-      state.apkTab = key;
-      ['kt', 'manifest', 'gradle', 'workflow'].forEach((k) => {
-        document.getElementById(`apk-tab-${k}`).classList.toggle('active', k === key);
-      });
-      document.getElementById('apk-code-preview').textContent = APK_SNIPPETS[key].code;
-    }
-
-    function copyCurrentApkSnippet() {
-      const item = APK_SNIPPETS[state.apkTab];
-      if (!item) return;
-      copyTextToClipboard(item.code, `已複製 ${item.filename}`);
-    }
-
-    function downloadCurrentApkSnippet() {
-      const item = APK_SNIPPETS[state.apkTab];
-      if (!item) return;
-      const blob = new Blob([item.code], { type: 'text/plain;charset=utf-8' });
-      triggerFileDownload(blob, item.filename.split('/').pop(), 'text/plain');
-      showToast(`已下載 ${item.filename}`);
-    }
-
-    // 擷取乾淨的純離線 index.html（重置互動狀態並移除暫存連結，供打包進 Android assets）
-    function getCleanOfflineIndexHtml() {
-      const clone = document.documentElement.cloneNode(true);
-      const q = (id) => clone.querySelector('#' + id);
-
-      ['divine', 'library', 'history', 'android'].forEach((t) => {
-        const tabEl = q(`tab-${t}`);
-        const navEl = q(`nav-${t}`);
-        if (tabEl) tabEl.classList.toggle('hidden', t !== 'divine');
-        if (navEl) navEl.classList.toggle('active', t === 'divine');
-      });
-
-      for (let i = 1; i <= 5; i++) {
-        const s = q(`step-${i}`);
-        if (s) s.classList.toggle('hidden', i !== 1);
-      }
-
-      ['toast', 'clause-modal', 'zip-ready-box'].forEach((id) => {
-        const el = q(id);
-        if (el) el.classList.add('hidden');
-      });
-
-      const directLink = q('zip-direct-link');
-      if (directLink) directLink.setAttribute('href', '#');
-      const dataUriLink = q('zip-datauri-link');
-      if (dataUriLink) dataUriLink.setAttribute('href', '#');
-
-      ['lib-list', 'history-charts-panel', 'history-bookmarks-panel', 'bazi-chart-grid', 'ke-grid', 'apk-code-preview', 'stepper', 'collection-chips'].forEach((id) => {
-        const el = q(id);
-        if (el) el.innerHTML = '';
-      });
-
-      return '<!DOCTYPE html>\n' + clone.outerHTML;
-    }
-
-    function uint8ArrayToBase64(bytes) {
-      let binary = '';
-      const chunk = 0x8000;
-      for (let i = 0; i < bytes.length; i += chunk) {
-        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-      }
-      return btoa(binary);
-    }
-
-    function copyZipTerminalCommand(platform) {
-      if (!state.lastZipBase64) {
-        showToast('請先點擊上方按鈕產生專案壓縮包');
-        return;
-      }
-      const wrapped = state.lastZipBase64.match(/.{1,100}/g).join('\n');
-      if (platform === 'win') {
-        const cmd = `$b64 = @"\n${wrapped}\n"@ -replace '\\s',''\n[IO.File]::WriteAllBytes("$HOME\\Desktop\\TiebanShenshu_Android_APK_Project.zip", [Convert]::FromBase64String($b64))\nWrite-Host "已儲存至桌面：TiebanShenshu_Android_APK_Project.zip"`;
-        copyTextToClipboard(cmd, '已複製 Windows PowerShell 指令，請開啟 PowerShell 貼上執行');
-      } else {
-        const cmd = `if base64 --help 2>&1 | grep -q -- '--decode'; then DEC="base64 --decode"; else DEC="base64 -D"; fi\n$DEC << 'EOF' > ~/Desktop/TiebanShenshu_Android_APK_Project.zip\n${wrapped}\nEOF\necho "已儲存至桌面：TiebanShenshu_Android_APK_Project.zip"`;
-        copyTextToClipboard(cmd, '已複製 macOS / Linux 指令，請開啟終端機貼上執行');
-      }
-    }
-
-    function downloadSelfAsAssetHtml() {
-      const html = getCleanOfflineIndexHtml();
-      triggerFileDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), 'index.html', 'text/html');
-      showToast('已下載 Android 離線核心檔 index.html');
-    }
-
-    // 純原生 JavaScript ZIP（STORE + IEEE CRC-32）壓縮包產生器，零外部相依
-    const ZIP_CRC_TABLE = (() => {
-      const table = new Uint32Array(256);
-      for (let i = 0; i < 256; i++) {
-        let c = i;
-        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
-        table[i] = c >>> 0;
-      }
-      return table;
-    })();
-
-    function computeCrc32(bytes) {
-      let c = 0xFFFFFFFF;
-      for (let i = 0; i < bytes.length; i++) {
-        c = ZIP_CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
-      }
-      return (c ^ 0xFFFFFFFF) >>> 0;
-    }
-
-    function createZipBlob(files) {
-      const enc = new TextEncoder();
-      const localParts = [];
-      const centralParts = [];
-      let offset = 0;
-
-      files.forEach((f) => {
-        const nameBytes = enc.encode(f.path);
-        const dataBytes = typeof f.content === 'string' ? enc.encode(f.content) : f.content;
-        const crc = computeCrc32(dataBytes);
-
-        // Local file header (30 bytes + filename)
-        const lh = new Uint8Array(30 + nameBytes.length);
-        const lhv = new DataView(lh.buffer);
-        lhv.setUint32(0, 0x04034B50, true);
-        lhv.setUint16(4, 20, true);
-        lhv.setUint16(6, 0x0800, true); // UTF-8 flag
-        lhv.setUint16(8, 0, true);      // STORE
-        lhv.setUint16(10, 0, true);
-        lhv.setUint16(12, 0x5421, true);
-        lhv.setUint32(14, crc, true);
-        lhv.setUint32(18, dataBytes.length, true);
-        lhv.setUint32(22, dataBytes.length, true);
-        lhv.setUint16(26, nameBytes.length, true);
-        lhv.setUint16(28, 0, true);
-        lh.set(nameBytes, 30);
-
-        localParts.push(lh, dataBytes);
-
-        // Central directory header (46 bytes + filename)
-        const ch = new Uint8Array(46 + nameBytes.length);
-        const chv = new DataView(ch.buffer);
-        chv.setUint32(0, 0x02014B50, true);
-        chv.setUint16(4, 20, true);
-        chv.setUint16(6, 20, true);
-        chv.setUint16(8, 0x0800, true);
-        chv.setUint16(10, 0, true);
-        chv.setUint16(12, 0, true);
-        chv.setUint16(14, 0x5421, true);
-        chv.setUint32(16, crc, true);
-        chv.setUint32(20, dataBytes.length, true);
-        chv.setUint32(24, dataBytes.length, true);
-        chv.setUint16(28, nameBytes.length, true);
-        chv.setUint16(30, 0, true);
-        chv.setUint16(32, 0, true);
-        chv.setUint16(34, 0, true);
-        chv.setUint16(36, 0, true);
-        chv.setUint32(38, 0, true);
-        chv.setUint32(42, offset, true);
-        ch.set(nameBytes, 46);
-
-        centralParts.push(ch);
-        offset += lh.length + dataBytes.length;
-      });
-
-      let centralSize = 0;
-      centralParts.forEach((p) => { centralSize += p.length; });
-
-      // End of central directory record (22 bytes)
-      const eocd = new Uint8Array(22);
-      const ev = new DataView(eocd.buffer);
-      ev.setUint32(0, 0x06054B50, true);
-      ev.setUint16(4, 0, true);
-      ev.setUint16(6, 0, true);
-      ev.setUint16(8, files.length, true);
-      ev.setUint16(10, files.length, true);
-      ev.setUint32(12, centralSize, true);
-      ev.setUint32(16, offset, true);
-      ev.setUint16(20, 0, true);
-
-      return new Blob([...localParts, ...centralParts, eocd], { type: 'application/zip' });
-    }
-
-    // 一鍵生成並下載完整 Android APK 專案壓縮包（可直接用於 GitHub Actions 或 Android Studio）
-    function downloadCompleteAndroidProjectZip(btnEl) {
-      const orig = btnEl ? btnEl.textContent : '';
-      if (btnEl) {
-        btnEl.disabled = true;
-        btnEl.textContent = '正在打包完整專案…';
-      }
-      try {
-        const settingsGradle = `pluginManagement {
-    repositories {
-        google()
-        mavenCentral()
-        gradlePluginPortal()
-    }
-}
-dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories {
-        google()
-        mavenCentral()
-    }
-}
-rootProject.name = "TiebanShenshuOffline"
-include(":app")
-`;
-        const rootGradle = `plugins {
-    id("com.android.application") version "8.7.2" apply false
-    id("org.jetbrains.kotlin.android") version "1.9.24" apply false
-}
-`;
-        const gradleProps = `org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-android.useAndroidX=true
-kotlin.code.style=official
-android.nonTransitiveRClass=true
-`;
-        const proguardRules = `# Preserve WebView JavascriptInterface methods in release builds
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
-}
-`;
-        const launcherVector = `<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#A62925"
-        android:pathData="M20,0 L88,0 A20,20 0 0,1 108,20 L108,88 A20,20 0 0,1 88,108 L20,108 A20,20 0 0,1 0,88 L0,20 A20,20 0 0,1 20,0 Z" />
-    <path
-        android:strokeColor="#F6F1E3"
-        android:strokeWidth="3"
-        android:pathData="M14,14 L94,14 L94,94 L14,94 Z" />
-    <path
-        android:strokeColor="#F6F1E3"
-        android:strokeWidth="3.5"
-        android:pathData="M54,28 A26,26 0 1,0 54,80 A26,26 0 1,0 54,28 Z" />
-    <path
-        android:fillColor="#F6F1E3"
-        android:pathData="M54,28 A13,13 0 0,1 54,54 A13,13 0 0,0 54,80 A26,26 0 0,1 54,28 Z" />
-    <path
-        android:fillColor="#A62925"
-        android:pathData="M54,37 A4,4 0 1,0 54,45 A4,4 0 1,0 54,37 Z" />
-    <path
-        android:fillColor="#F6F1E3"
-        android:pathData="M54,63 A4,4 0 1,0 54,71 A4,4 0 1,0 54,63 Z" />
-</vector>
-`;
-        const readmeMd = `# 鐵板神數 · Android 純離線萬二條文版（APK 建置專案）
-
-本專案已完整內嵌 12,000 條離線條文庫、八字排盤、考時定刻、滾卦演算法，以及純離線 JPG／PDF 命書匯出引擎（無須任何網路權限）。
-
-## 方法一：免裝軟體，使用 GitHub Actions 免費雲端編譯 APK（最推薦）
-1. 登入 GitHub 並建立一個新的 Repository（公開或私人皆可）。
-2. 將本壓縮包解壓後的所有檔案（務必包含 \`.github/workflows/build-apk.yml\`）上傳並推送至 \`main\` 分支。
-3. 前往 GitHub Repository 上方的 **Actions** 分頁，等待 **Build Offline Android APK** 執行完成（約 2 分鐘）。
-4. 點進該次執行結果，於頁面下方 **Artifacts** 下載 \`TiebanShenshu-offline-APK\`，解壓即得可安裝的 \`TiebanShenshu-offline-12000.apk\`。
-
-## 方法二：使用 Android Studio 本機編譯 APK
-1. 解壓本壓縮包。
-2. 開啟 Android Studio，點選 **Open** 選擇本專案資料夾並等待 Gradle 同步完成。
-3. 點擊頂部選單 **Build > Build Bundle(s) / APK(s) > Build APK(s)**。
-4. 編譯完成後於 \`app/build/outputs/apk/debug/app-debug.apk\` 取得安裝檔，傳至 Android 手機安裝即可完全離線使用。
-`;
-
-        const zipFiles = [
-          { path: 'README.md', content: readmeMd },
-          { path: 'settings.gradle.kts', content: settingsGradle },
-          { path: 'build.gradle.kts', content: rootGradle },
-          { path: 'gradle.properties', content: gradleProps },
-          { path: 'app/build.gradle.kts', content: APK_SNIPPETS.gradle.code },
-          { path: 'app/proguard-rules.pro', content: proguardRules },
-          { path: 'app/src/main/AndroidManifest.xml', content: APK_SNIPPETS.manifest.code },
-          { path: 'app/src/main/res/drawable/ic_launcher.xml', content: launcherVector },
-          { path: 'app/src/main/java/com/tieban/shenshu/offline/MainActivity.kt', content: APK_SNIPPETS.kt.code },
-          { path: 'app/src/main/assets/index.html', content: getCleanOfflineIndexHtml() },
-          { path: '.github/workflows/build-apk.yml', content: APK_SNIPPETS.workflow.code },
-        ];
-
-        const zipBlob = createZipBlob(zipFiles);
-
-        // 保留持久 Blob URL 與 Data URI，並顯示於畫面上的下載就緒面板（防止預覽沙盒靜默阻擋下載）
-        if (state.lastZipUrl) URL.revokeObjectURL(state.lastZipUrl);
-        const persistentUrl = URL.createObjectURL(zipBlob);
-        state.lastZipUrl = persistentUrl;
-
-        const directLink = document.getElementById('zip-direct-link');
-        const dataUriLink = document.getElementById('zip-datauri-link');
-        const metaEl = document.getElementById('zip-meta-info');
-        const readyBox = document.getElementById('zip-ready-box');
-
-        if (directLink) directLink.href = persistentUrl;
-        if (metaEl) metaEl.textContent = `TiebanShenshu_Android_APK_Project.zip (${(zipBlob.size / 1024).toFixed(1)} KB)`;
-        if (readyBox) readyBox.classList.remove('hidden');
-
-        // 轉成 Base64 供 Data URI 連結與終端機一鍵存檔指令使用
-        zipBlob.arrayBuffer().then((buf) => {
-          const b64 = uint8ArrayToBase64(new Uint8Array(buf));
-          state.lastZipBase64 = b64;
-          if (dataUriLink) dataUriLink.href = `data:application/zip;base64,${b64}`;
-        });
-
-        triggerFileDownload(zipBlob, 'TiebanShenshu_Android_APK_Project.zip', 'application/zip');
-        showToast('ZIP 已生成！若瀏覽器未自動下載，請使用下方直連或終端機指令');
-      } catch (err) {
-        console.error(err);
-        showToast('專案打包發生異常，請稍後再試');
-      } finally {
-        if (btnEl) {
-          btnEl.disabled = false;
-          btnEl.textContent = orig;
-        }
-      }
-    }
-
-    // =========================================================================
-    // 10. 啟動初始化
+    // 9. 啟動初始化
     // =========================================================================
     window.addEventListener('DOMContentLoaded', async () => {
       const fill = (id, arr, defVal) => {
@@ -4969,7 +3596,6 @@ android.nonTransitiveRClass=true
 
       renderStepper();
       renderCollectionChips();
-      showApkSnippet('kt');
 
       // 初始化 12,000 條離線 IndexedDB 與收藏紀錄
       await initOfflineStorage();
@@ -4980,5 +3606,5 @@ android.nonTransitiveRClass=true
       runLibrarySearch();
     });
   </script>
-
-</body></html>
+</body>
+</html>
